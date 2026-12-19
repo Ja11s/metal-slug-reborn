@@ -39,7 +39,7 @@ const ROOMS=[
  {id:'armoury',name:'ARMOURY',x:320,y:810,color:0x9b713b,subtitle:'WEAPON GALLERY',items:['H','R','S','L','F','C']},
  {id:'arena',name:'COMBAT ARENA',x:960,y:810,color:0x86594a,subtitle:'FREE WEAPON TEST',items:[]},
  {id:'history',name:'HISTORY MUSEUM',x:1600,y:270,color:0x72637d,subtitle:'30TH ANNIVERSARY',items:[]},
- {id:'media',name:'MEDIA GALLERY',x:1600,y:810,color:0x456b78,locked:true,items:[]}
+ {id:'media',name:'MEDIA GALLERY',x:1600,y:810,color:0x456b78,subtitle:'ANNIVERSARY TRAILER',locked:false,items:[]}
 ];
 let heroIndex=0, facing='down', returnRoom=null;
 function texture(hero,i){return USE_INDIVIDUAL_FRAMES?[`${hero}_${i}`]:[hero,i];}
@@ -621,7 +621,7 @@ class Hub extends Phaser.Scene{
   const supply=this.hqSupply.nearest();
   if(supply){this.prompt.setText('Press E to open SUPPLY '+String(supply.i+1).padStart(2,'0'));if(enterPressed)this.hqSupply.open(supply,time);return;}
   this.prompt.setText(r?(r.locked?`${r.name} — COMING SOON`:`Press E to enter ${r.name}`):(HQ_RESCUE_STATE.hostages.every(h=>h.rescued&&h.items.length===3&&h.items.every(item=>item.collected))?'All hostages rescued and rewards collected!':HQ_RESCUE_STATE.hostages.every(h=>h.rescued)?'All hostages rescued — collect remaining rewards':`Explore HQ — rescue ${HQ_HOSTAGES.length} hostages and find five supply crates`));
-  if(r&&!r.locked&&enterPressed){ArcadeAudio.play('door');this.scene.start(r.id==='arena'?'Arena':r.id==='history'?'Museum':'Room',{id:r.id});}
+  if(r&&!r.locked&&enterPressed){ArcadeAudio.play('door');this.scene.start(r.id==='arena'?'Arena':r.id==='history'?'Museum':r.id==='media'?'MediaGallery':'Room',{id:r.id});}
  }
 }
 // Step 5.1.3: personnel gallery, using the original character textures.
@@ -1663,4 +1663,107 @@ function addHQMinimap(s){
  s.mapKey=s.input.keyboard.addKey('M');s.updateMap=()=>{if(Phaser.Input.Keyboard.JustDown(s.mapKey)){const visible=!g.visible;all.forEach(o=>o.setVisible(visible));}dot.setPosition(x+s.player.x*scale,y+s.player.y*scale);};s.updateMap();
 }
 
-new Phaser.Game({type:Phaser.AUTO,parent:'game-container',width:W,height:H,backgroundColor:'#344438',pixelArt:true,scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},physics:{default:'arcade',arcade:{gravity:{x:0,y:0},debug:false}},scene:[Hub,Room,Arena,Museum,ChallengeSelect,ChallengeResult]});
+
+// Media Gallery — HTML5 player over a dedicated Phaser scene, loaded on demand.
+class MediaGallery extends Phaser.Scene{
+ constructor(){super('MediaGallery');}
+ create(){
+  this.leaving=false;
+  floor(this,0x202e2d);
+  this.add.rectangle(640,45,1200,66,0x253632).setStrokeStyle(2,0xc8a75e);
+  label(this,640,34,'MEDIA GALLERY',29);
+  label(this,640,66,'30TH ANNIVERSARY  /  PROJECT TRAILER',15,'#d9dfd5');
+  this.add.rectangle(640,362,976,544,0x111b1c).setStrokeStyle(3,0xc8a75e);
+  this.add.rectangle(640,362,944,512,0x0a1010).setStrokeStyle(2,0x688078);
+  for(const x of [130,1150]){
+   this.add.rectangle(x,362,38,390,0x293c3a).setStrokeStyle(2,0x526a62);
+   for(let y=207;y<=517;y+=62)this.add.rectangle(x,y,18,4,0x9eaa79,.8);
+  }
+  const status=label(this,640,646,'Loading trailer…',17,'#d9dfd5');
+  label(this,640,678,'ONE MORE MISSION',19);
+  button(this,1106,45,'RETURN TO HQ',()=>this.leave());
+  label(this,1106,678,'ESC: RETURN TO HQ',14,'#c2cfc8');
+  // The source project contains arcade effects, but no continuous HQ music.
+  // Stop any remaining sound from the previous scene before viewing.
+  this.sound.stopAll();
+  const video=document.createElement('video');
+  this.trailer=video;
+  video.controls=true;
+  video.playsInline=true;
+  video.preload='auto';
+  video.muted=!ArcadeAudio.enabled;
+  video.setAttribute('aria-label','Metal Slug: Reborn anniversary promotional video');
+  Object.assign(video.style,{
+   position:'fixed',display:'block',zIndex:'1000',background:'#080d0d',
+   objectFit:'contain',imageRendering:'auto',margin:'0',padding:'0',border:'0',
+   boxSizing:'border-box'
+  });
+  const canvas=this.game.canvas;
+  const sync=()=>{
+   const r=canvas.getBoundingClientRect();
+   // Video region is in the same 1280x720 logical coordinates as the scene.
+   Object.assign(video.style,{
+    left:(r.left+192*r.width/W)+'px',
+    top:(r.top+110*r.height/H)+'px',
+    width:(896*r.width/W)+'px',
+    height:(504*r.height/H)+'px'
+   });
+  };
+  const onKey=e=>{
+   if(e.key!=='Escape'||document.fullscreenElement||video.webkitDisplayingFullscreen)return;
+   e.preventDefault();this.leave();
+  };
+  const onVisibility=()=>{if(document.hidden)video.pause();};
+  const playingStatus=()=>status.setText(video.muted?'Now playing — use the speaker control to unmute':'Now playing');
+  video.addEventListener('playing',playingStatus);
+  video.addEventListener('volumechange',()=>{if(!video.paused&&!video.ended)playingStatus();});
+  video.addEventListener('pause',()=>{if(!video.ended)status.setText('Paused — press play to resume');});
+  video.addEventListener('ended',()=>status.setText('Trailer complete — replay or return to HQ'));
+  video.addEventListener('error',()=>status.setText('Video unavailable — check assets/video/anniversary_trailer_web.mp4'));
+  document.body.appendChild(video);
+  video.src='assets/video/anniversary_trailer_web.mp4';
+  // Try audible playback first. If autoplay policy blocks it, try muted playback.
+  const tryAutoplay=async()=>{
+   try{
+    await video.play();
+   }catch(error){
+    if(this.leaving||this.trailer!==video)return;
+    if(error.name==='NotAllowedError'&&!video.muted){
+     video.muted=true;
+     try{await video.play();return;}catch(retryError){
+      if(this.leaving||this.trailer!==video)return;
+     }
+    }
+    if(!video.error)status.setText('Press play to watch the trailer');
+   }
+  };
+  sync();this.scale.on('resize',sync);
+  window.addEventListener('resize',sync);
+  window.addEventListener('scroll',sync,true);
+  window.addEventListener('keydown',onKey);
+  document.addEventListener('visibilitychange',onVisibility);
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(sync):null;
+  if(observer)observer.observe(canvas);
+  this.events.once('shutdown',()=>{
+   this.scale.off('resize',sync);
+   window.removeEventListener('resize',sync);
+   window.removeEventListener('scroll',sync,true);
+   window.removeEventListener('keydown',onKey);
+   document.removeEventListener('visibilitychange',onVisibility);
+   if(observer)observer.disconnect();
+   video.pause();video.removeAttribute('src');video.load();video.remove();
+   this.trailer=null;
+  });
+  tryAutoplay();
+ }
+ leave(){
+  if(this.leaving)return;
+  this.leaving=true;
+  if(this.trailer)this.trailer.pause();
+  ArcadeAudio.play('door');
+  returnRoom=ROOMS.find(r=>r.id==='media');
+  this.scene.start('Hub');
+ }
+}
+
+new Phaser.Game({type:Phaser.AUTO,parent:'game-container',width:W,height:H,backgroundColor:'#344438',pixelArt:true,scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH},physics:{default:'arcade',arcade:{gravity:{x:0,y:0},debug:false}},scene:[Hub,Room,Arena,Museum,ChallengeSelect,ChallengeResult,MediaGallery]});
